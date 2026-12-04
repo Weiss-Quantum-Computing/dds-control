@@ -21,7 +21,17 @@ NIDAQmx.h: the compiler never touches the card) and checks:
      is 2 us shorter than typed, see 6);
   6. --gui: Freq-Scan-GUI's timing model (ddsgui/ddstiming.py) gives, for every type it models (AFP, Blackman, square,
      CW, flat Blackman, chirped square, chirped flat Blackman, composite pi), the compiler's amplitude words at the
-     microsecond they take effect and the block's length in words (the self-timing), lengths 1 us to 3 ms.
+     microsecond they take effect and the block's length in words (the self-timing), lengths 1 us to 3 ms;
+  7. the fixed-lead blocks (block.h, version 20261205 on): for Blackman (2), square (3), CW (9), flat Blackman (12)
+     and the flat tops (18 Blackman edges, 19 Hann edges), lengths 1 us to 3 ms, random powers, phases and edges:
+     the RF-start update on word 24, every amplitude update on word 24 + its step boundary with the word this file's
+     own model of block.h computes (the step's envelope average, through the table file's arithmetic), the RF stop
+     on word 24 + L, the self-timing low on word 24 + L + 1 (CW: a block of 24 + L words, no stop), and the
+     frequency, control and phase registers at the RF start; a row of an older type before or after is unchanged.
+
+From version 20261205 types 2, 3, 9 and 12 are fixed-lead blocks: check 1 counts their steps in the new layout, and
+checks 4-6 (the GUI's models, which describe the older layout of these types) run on the other types only until the
+GUI's model follows (check 7 covers these four).
 
 Flat Blackman (12) and chirped flat Blackman (14) play their typed length since version 20261204 (half and twice it
 before): check 1 tests their refusal edges for that compiler, and check 3 finds lab files with these types compiled
@@ -90,29 +100,46 @@ def main():
         words = open(raw).read().split('\n')[:-1] if (r.returncode == 0 and os.path.exists(raw)) else None
         return r.returncode, r.stdout, words
 
+    version = int(re.search(r'version (\d{8})', run([[56.6e6, 0.0, 0.1, 0.4, 2, 'x']])[1]).group(1))
+    new = version >= 20261205     # types 2, 3, 9, 12 are fixed-lead blocks (block.h)
+
+    def steps_of(code, raw):
+        # the steps the compiler played: a square's RF words, a Blackman's amplitude steps, an AFP's amplitude writes.
+        # Fixed-lead blocks: a square is 24 + L + 2 words; a Blackman writes each step's amplitude and then the 0 that
+        # stops it. Before: 16 setup words + 2 end words; the setup's 0 and the end's 0 among the writes.
+        if raw is None:
+            return None
+        if code == 3:
+            return len(raw) - (26 if new else 18)
+        if code == 2:
+            return len(amplitude_writes(raw)) - (1 if new else 2)
+        return len(amplitude_writes(raw))
+
     # 1. lengths on the grid
     bad = []
-    for code, grid, ks in ((3, 1, list(range(1, 301)) + [500, 710, 1000, 5000, 50000]), (2, 2, range(1, 501)), (1, 8, range(1, 401))):
+    for code, grid, ks in ((3, 1, list(range(2 if new else 1, 301)) + [500, 710, 1000, 5000, 50000]), (2, 2, range(1, 501)), (1, 8, range(1, 401))):
         for k in ks:
             rc, out, raw = run([[56.6e6, 0.0, k*grid/1000.0, 0.4, code, 'x']])
-            got = None if raw is None else (len(raw) - 18 if code == 3 else len(amplitude_writes(raw)) - (2 if code == 2 else 0))
+            got = steps_of(code, raw)
             if got != k:
                 bad.append((code, k, got))
     assert not bad, bad[:10]
     # between grid points: the nearest step, half-way up (tenths of a step, in us; step = grid us)
     bad = []
-    for code, grid, ks in ((3, 1, (1, 2, 7, 50, 710)), (2, 2, (1, 2, 5, 60)), (1, 8, (1, 2, 5, 63))):
+    for code, grid, ks in ((3, 1, (2, 7, 50, 710) if new else (1, 2, 7, 50, 710)), (2, 2, (1, 2, 5, 60)), (1, 8, (1, 2, 5, 63))):
         for k in ks:
             for frac, extra in ((0.1, 0), (0.25, 0), (0.4, 0), (0.5, 1), (0.6, 1), (0.9, 1)):
                 us = (k + frac) * grid
                 rc, out, raw = run([[56.6e6, 0.0, us / 1000.0, 0.4, code, 'x']])
-                got = None if raw is None else (len(raw) - 18 if code == 3 else len(amplitude_writes(raw)) - (2 if code == 2 else 0))
+                got = steps_of(code, raw)
                 if got != k + extra:
                     bad.append((code, us, got, k + extra))
     assert not bad, bad[:10]
     # too short: refused only when it rounds to zero steps (half a step: 4 us AFP, chirped square, chirped flat Blackman
     # and frequency-change square, 1 us flat Blackman and Blackman)
-    for code, ok_us, no_us in ((1, 4.0, 3.9), (12, 1.0, 0.9), (2, 1.0, 0.9), (17, 1.0, 0.9), (13, 4.0, 3.9), (14, 4.0, 3.9), (16, 4.0, 3.9)):
+    # (a fixed-lead square needs 2 us for the two words that stop it; a CW 1 us)
+    for code, ok_us, no_us in ((1, 4.0, 3.9), (12, 1.0, 0.9), (2, 1.0, 0.9), (17, 1.0, 0.9), (13, 4.0, 3.9), (14, 4.0, 3.9), (16, 4.0, 3.9)) + (
+            ((3, 1.5, 1.4), (9, 0.5, 0.4), (18, 1.5, 1.4), (19, 1.5, 1.4)) if new else ()):
         rc, out, raw = run([[56.6e6, 0.0, ok_us / 1000.0, 0.4, code, 'x']])
         assert rc == 0 and raw is not None, (code, ok_us, rc, out[-200:])
         rc, out, raw = run([[56.6e6, 0.0, no_us / 1000.0, 0.4, code, 'x']])
@@ -196,7 +223,8 @@ def main():
         random.seed(11)
         rows = []
         for i in range(400):
-            code = random.choice((1, 2, 2, 3))
+            # the GUI's ampword.py describes the older layout of Blackman and square: the AFP only, until it follows
+            code = random.choice((1,) if new else (1, 2, 2, 3))
             L = {1: random.choice((3.0, 1.0, 0.504, 0.2)), 2: random.choice((0.12, 0.36, 0.96, 0.05, 0.034)), 3: random.choice((0.004, 0.05, 0.007))}[code]
             P = random.choice((random.uniform(0.0, 5.188), 10**random.uniform(-5, -1.3), random.uniform(0.01, 0.5)))
             rows.append([56.6e6, 0.0, L, P, code, 'p%d' % i])
@@ -208,7 +236,8 @@ def main():
                 w = aw.pulse_words(r[4], r[2], r[3], tab)
                 expected += bursts(w[:1] if r[4] == 3 else w)
             assert bursts(amplitude_writes(raw)) == expected
-        print('4. Freq-Scan-GUI ddsgui/ampword.py: 400 random pulses, the compiler\'s amplitude words with the built-in conversion and with the table file')
+        print('4. Freq-Scan-GUI ddsgui/ampword.py: 400 random pulses%s, the compiler\'s amplitude words with the built-in conversion and with the table file'
+              % (' (AFP only: Blackman and square are fixed-lead blocks, see 7)' if new else ''))
         # 5. lengths off the grid: the GUI's played length (ddsgui/pulse.py, what it shows, writes into duration scans
         # and records) is the length the compiler plays, step for step. A square is written 2 us shorter than typed
         # (ddstiming.file_length_ms): its steps plus the end marker's 2 us are the length typed.
@@ -216,18 +245,18 @@ def main():
         from ddsgui import ddstiming as dt
         grid_us = {1: 8.0, 2: 2.0, 3: 1.0}
         lengths = []
-        for code in (1, 2, 3):
+        for code in ((1,) if new else (1, 2, 3)):
             g = grid_us[code]
             lengths += [(code, (k + f) * g) for k in (1, 3, 15, 88) for f in (0.0, 0.25, 0.4999, 0.5, 0.5001, 0.75)]
             lengths += [(code, random.uniform(0.6 * g, 400 * g)) for _ in range(25)]
-        lengths += [(1, 710.0), (1, 700.0), (2, 47.0), (2, 101.0)]
+        lengths += [(1, 710.0), (1, 700.0)] + ([] if new else [(2, 47.0), (2, 101.0)])
         bad = []
         for code, us in lengths:
             if code == 3 and us < 2.5:     # typed below the shortest square (the end marker alone): refused by the GUI
                 continue
             file_ms = dt.file_length_ms(code, us / 1000.0)
             rc, out, raw = run([[56.6e6, 0.0, file_ms, 0.4, code, 'x']])
-            got = None if raw is None else (len(raw) - 18 if code == 3 else len(amplitude_writes(raw)) - (2 if code == 2 else 0))
+            got = steps_of(code, raw)
             want = aw.steps(code, file_ms)
             rf_steps = got + dt.SQUARE_END_US if (code == 3 and got is not None) else got
             shown = gp.played_length_ms(code, us / 1000.0)
@@ -239,8 +268,6 @@ def main():
         # 6. the GUI's timing model, word for word: every amplitude change (the microsecond after the trigger it takes
         # effect, the word) and the block's length, for every type it models; the compiler's version line says which
         # flat Blackman it has
-        version = int(re.search(r'version (\d{8})', run([[56.6e6, 0.0, 0.1, 0.4, 2, 'x']])[1]).group(1))
-
         def decoded(lines):
             # (amplitude changes [(us, word)], words) of the first block; a register load takes effect on the next
             # IOUPDATE word, bit 26 (the self-timing mask) is low on the block's last word
@@ -272,7 +299,9 @@ def main():
 
         random.seed(13)
         bad, n = [], 0
-        for code in dt.MODELLED:
+        moved = (2, 3, 9, 12) if new else ()     # fixed-lead blocks: check 7, until ddstiming.py follows
+        types = [code for code in dt.MODELLED if code not in moved]
+        for code in types:
             hsr = {1: 5e4, 13: 1e4, 14: 1e4}.get(code, 0.25)   # a chirp rate where one is used
             lengths = [1, 1.5, 2, 2.5, 3, 4, 6, 7, 8, 10, 12, 16, 19.9, 20, 24, 32, 40, 48, 64, 80, 120, 700, 3000]
             lengths += [round(random.uniform(1, 1500), 3) for _ in range(25)]
@@ -287,8 +316,146 @@ def main():
                 if changes != modelled(m, P) or words != m['words']:
                     bad.append((code, us, P, words, m['words'], changes[:4], modelled(m, P)[:4]))
         assert not bad, bad[:5]
-        print('6. Freq-Scan-GUI ddsgui/ddstiming.py (compiler version %d): %d rows of %d types, every amplitude change and block length as the compiler plays it'
-              % (version, n, len(dt.MODELLED)))
+        print('6. Freq-Scan-GUI ddsgui/ddstiming.py (compiler version %d): %d rows of %d types%s, every amplitude change and block length as the compiler plays it'
+              % (version, n, len(types), ' (not 2, 3, 9, 12: fixed-lead blocks, see 7)' if new else ''))
+    # 7. the fixed-lead blocks (block.h), word for word against this model of it
+    if new:
+        LEAD = 24
+        pi = math.pi
+
+        def steps(us, grid):          # BlockSteps
+            return int(math.floor(us / grid + 0.5 + 1e-6)) if us > 0 else 0
+
+        def bl(x0, x1):
+            return 0.42 * (x1 - x0) - 0.5 / (2.0 * pi) * (math.sin(2.0 * pi * x1) - math.sin(2.0 * pi * x0)) \
+                + 0.08 / (4.0 * pi) * (math.sin(4.0 * pi * x1) - math.sin(4.0 * pi * x0))
+
+        def hn(x0, x1):
+            return 0.5 * (x1 - x0) - 0.5 / (2.0 * pi) * (math.sin(2.0 * pi * x1) - math.sin(2.0 * pi * x0))
+
+        def integral(shape, L, E, t0, t1):    # EnvelopeIntegral: 0 square, 1 Blackman, 2 flat Blackman, 3 flat Hann
+            if t1 <= t0:
+                return 0.0
+            if shape == 0 or (shape in (2, 3) and not E > 0):
+                return t1 - t0
+            if shape == 1:
+                return L * bl(t0 / L, t1 / L)
+            f = bl if shape == 2 else hn
+            total = 0.0
+            a, b = max(t0, 0.0), min(t1, E)
+            if b > a:
+                total += 2.0 * E * f(a / (2.0 * E), b / (2.0 * E))
+            a, b = max(t0, E), min(t1, L - E)
+            if b > a:
+                total += b - a
+            a, b = max(t0, L - E), min(t1, L)
+            if b > a:
+                total += 2.0 * E * f(0.5 + (a - (L - E)) / (2.0 * E), 0.5 + (b - (L - E)) / (2.0 * E))
+            return total
+
+        def bounds(shape, L, E):              # BlockBounds
+            if shape == 0 or (shape in (2, 3) and E == 0):
+                return [0, L]
+            if shape == 1:
+                return list(range(0, L + 1, 2))
+            b = list(range(0, E + 1, 2))
+            flat = L - 2 * E
+            if flat == 1:
+                b[-1] += 1
+            elif flat > 1:
+                b.append(E + flat)
+            return b + list(range(L - E + 2, L + 1, 2))
+
+        def expected(code, length_us, hsr, P):
+            # [(word, amplitude word) at every IOUPDATE], block words, L, E
+            if code == 2:
+                shape, L, E = 1, 2 * steps(length_us, 2.0), 0
+            elif code in (3, 9):
+                shape, L, E = 0, steps(length_us, 1.0), 0
+            elif code == 12:
+                L = 2 * steps(length_us, 2.0)
+                shape, E = 2, 2 * steps(L / 4.0, 2.0)
+            else:
+                shape, L, E = (2 if code == 18 else 3), steps(length_us, 1.0), 2 * steps(hsr, 2.0)
+            b = bounds(shape, L, E)
+            ups = []
+            for k in range(len(b) - 1):
+                mean = integral(shape, float(L), float(E), float(b[k]), float(b[k + 1])) / (b[k + 1] - b[k])
+                ups.append((LEAD + b[k], word(P * mean * mean)))
+            if code == 9:
+                return ups, LEAD + L, L, E
+            return ups + [(LEAD + L, 0)], LEAD + L + 2, L, E
+
+        def updates(lines):
+            # [(word, amplitude committed)] at every IOUPDATE of the first block, the block's words, and the registers
+            # committed at the first update
+            regs, pending, ups, first = {}, {}, [], None
+            for t, line in enumerate(l for l in lines if l.strip().strip('\x1a')):
+                w = int(line.strip().strip('\x1a'), 16)
+                addr, data, io = w & 0x3F, (w >> 8) & 0xFF, (w >> 16) & 3
+                if io in (1, 2):
+                    pending[addr] = data
+                if io == 2:
+                    regs.update(pending)
+                    pending = {}
+                    ups.append((t, ((regs.get(0x21, 0) & 0x0F) << 8) | regs.get(0x22, 0)))
+                    if first is None:
+                        first = dict(regs)
+                if not (w >> 26) & 1:
+                    return ups, t + 1, first
+            return ups, None, first
+
+        random.seed(17)
+        bad, n = [], 0
+        FMAX, INTCLOCK = 2 ** 48 - 1, 300000000
+        for code in (2, 3, 9, 12, 18, 19):
+            lengths = list(range(1, 81)) + [96, 120, 121, 125, 360, 700, 701, 712, 800, 801, 1000, 3000]
+            lengths += [round(random.uniform(2, 3000), 3) for _ in range(40)]
+            for us in lengths:
+                if abs(us - math.floor(us) - 0.5) < 0.01 or (code in (2, 12) and abs(us / 2 - math.floor(us / 2) - 0.5) < 0.01):
+                    continue    # half-way: the compiler parses in long double, this model in double
+                P = round(random.uniform(0.0, 5.0), 4) if random.random() > 0.05 else 0.0
+                if code in (18, 19):
+                    hsr = float(random.choice([0, 2, 4, 10, 20, 40, random.randint(0, int(us // 2))]))
+                    if 2 * 2 * steps(hsr, 2.0) > steps(us, 1.0):
+                        hsr = 0.0
+                else:
+                    hsr = random.choice([0.0, 0.25, 0.5, 1.0, 1.75, 0.123])
+                f = random.choice([56.6e6, 60.295e6, 58.0e6, 289000.0])
+                rc, out, raw = run([[f, hsr, us / 1000.0, P, code, 'x']], [EXAMPLE])
+                want, words, L, E = expected(code, us, hsr, P)
+                min_us = 1 if code == 9 else 2
+                if L < min_us:
+                    if raw is not None:
+                        bad.append(('not refused', code, us))
+                    continue
+                if raw is None:
+                    bad.append(('refused', code, us, out[-200:]))
+                    continue
+                n += 1
+                ups, got_words, regs = updates(raw)
+                if code == 9:
+                    got_words = len(raw)
+                ftw = (f * FMAX) // INTCLOCK if f == int(f) else None
+                want_regs = {0x1D: 0x00, 0x1E: 0x5E, 0x1F: 0x00, 0x20: 0x20}
+                phase_word = 0 if code in (18, 19) else int(0x2000 * hsr) % 0x4000
+                want_regs[0x00], want_regs[0x01] = phase_word >> 8, phase_word & 0xFF
+                if ftw is not None:
+                    for i in range(6):
+                        want_regs[0x04 + i] = (int(ftw) >> (8 * (5 - i))) & 0xFF
+                if ups != want or got_words != words or any(regs.get(k) != v for k, v in want_regs.items()):
+                    bad.append((code, us, hsr, P, f, got_words, words, ups[:3], want[:3],
+                                [(hex(k), regs.get(k), v) for k, v in want_regs.items() if regs.get(k) != v]))
+        assert not bad, bad[:4]
+        # an older type before and after a block plays exactly as it does alone
+        afp = [56.6e6, 5e4, 0.2, 0.3, 1, 'afp']
+        alone = run([afp], [EXAMPLE])[2]
+        both = run([afp, [56.6e6, 20.0, 0.1, 0.4, 18, 'flat'], afp], [EXAMPLE])[2]
+        flat = run([[56.6e6, 20.0, 0.1, 0.4, 18, 'flat']], [EXAMPLE])[2]
+        assert both == alone + flat + alone, 'neighbouring rows changed'
+        print('7. fixed-lead blocks (block.h): %d rows of types 2, 3, 9, 12, 18, 19: RF start on word %d, every update and'
+              ' amplitude word as modelled, RF stop on word %d + L, block %d + L + 2 words (CW %d + L), registers at the'
+              ' RF start; an AFP before and after unchanged' % (n, LEAD, LEAD, LEAD, LEAD))
     shutil.rmtree(work, ignore_errors=True)
     print('MAC CHECK OK')
 

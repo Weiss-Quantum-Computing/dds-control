@@ -12,7 +12,7 @@
 #include <string>
 using namespace std;
 
-const string		VERSION		= "20261204"; // version. 20261204: flat Blackman (12) and chirped flat Blackman (14)
+const string		VERSION		= "20261205"; // version. 20261205: types 2, 3, 9, 12 and the new 18, 19 are fixed-lead blocks (block.h: RF 24 us after the trigger for exactly the typed length, self-timing low 2 us after it). Earlier: 20261204: flat Blackman (12) and chirped flat Blackman (14)
 					   // play their typed length; Freq-Scan-GUI reads this line
 // Clocks
 const long double	FIFOCLOCK	= 1000000.0 ;// (1 MHz) Frequency of data update clock

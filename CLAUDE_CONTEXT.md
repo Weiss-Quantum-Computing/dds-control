@@ -101,6 +101,16 @@ README's "The amplitude table". What to know before touching it:
   so bump `VERSION` with any change to what a type plays, and keep `ddsgui/ddstiming.py` (the GUI's
   word-for-word model of every block's amplitude changes and length) in step: mac_check check 6
   compares the two.
+- 2026-12 (VERSION 20261205): `block.h` builds types 2, 3, 9, 12 and the new 18 / 19 (flat tops, HSR =
+  edge in us) as fixed-lead blocks: RF-start update on word 24, RF stop on word 24 + L, self-timing low
+  on word 24 + L + 1; steps hold the envelope's average (closed-form integrals); `PBlock` packs the
+  words 40 to a tic (a tic is only storage). `pulse.h`'s include guard does not cover the whole file,
+  so `block.h` does not include it: `NewDDS.cpp` includes `pulse.h` just before `block.h`. mac_check
+  check 7 is a Python mirror of `block.h` compared word for word; checks 4-6 skip these four types
+  until Freq-Scan-GUI's `ddstiming.py` / `ampword.py` follow. Every other type's RAW output is
+  byte-identical to 20261204 (checked 4 Dec 2026 against an exe built from c1b573a, 159 rows + a
+  60-row mixed file). Next stage: AFP / chirps / composite onto the same lead, with the chirp step
+  computed for the steps' real length (today `length/(tics-1)` against 8 us: the sweep falls short).
 - Floors of computed values are fragile here: `floor(tic * INTCLOCK - 1)` gave 298 or 299
   depending on the compiler, and `floor(seconds * FIFOCLOCK / 8)` lost a tic for a third of the
   lengths typed on the grid. Add a margin before a floor of something that should be whole.

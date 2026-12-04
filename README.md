@@ -187,6 +187,24 @@ every other type is identical. The compiler prints its version first; Freq-Scan-
 types 12 and 14 with an older exe. A lab file with type 12 or 14 compiled before the change differs from
 what this source compiles (`mac_check.py --lab`, check 3).
 
+**Fixed-lead blocks (2026-12, version 20261205).** Blackman (2), square / two photon (3), CW (9) and
+flat Blackman (12), and the new flat tops (18: Blackman edges, 19: Hann edges), are built by one block
+builder (`block.h`) with the same timing for every type: the RF starts 24 us after the trigger (the
+setup loads everything, the first step's amplitude included, and updates once, on word 24), lasts
+exactly the typed length on the type's grid (2 us Blackman and flat Blackman, 1 us square, CW and
+flat tops), and the self-timing goes low 2 us after the RF stops (word 24 + L + 1; a block is
+L + 26 words). Each step holds the envelope's average over the step, so the pulse area is that of the
+continuous envelope. The frequency, control and phase registers are the ones these types always
+loaded. For 18 and 19 the HSR column is the edge length in us (on the 2 us grid; phase 0): the soft-edged
+flat pulse of the two-photon microwave leg. A square needs at least 2 us, a CW 1 us; CW has no end
+(its block is 24 + L words and its RF runs on until the next row's RF starts). Before: leads of 15 us
+(square, CW) and 17 us (Blackman, flat Blackman), the RF 2 us shorter than the steps for a Blackman
+and the flat Blackman's edges sampled at the step ends. Every other type compiles byte for byte as
+before (AFP and the chirped types keep their own leads; their chirp step is computed for steps of
+`length/(tics-1)` while each lasts 8 us, so they sweep less than 2 HSR: to be fixed with the next
+stage). **Freq-Scan-GUI must follow before this exe is used**: its models (`ddstiming.py`, `ampword.py`)
+describe the older layout of these four types, and it writes squares 2 us shorter than typed.
+
 `firmware/tests/mac_check.py` builds the compiler on a Mac (x86_64 through Rosetta, with
 stand-ins for `windows.h` and `NIDAQmx.h`) and runs these checks; see its docstring. It is a
 check of the source, not a substitute for `fc /b` against the previous exe on the lab PC.

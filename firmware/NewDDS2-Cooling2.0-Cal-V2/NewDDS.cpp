@@ -36,7 +36,8 @@ using namespace std;
 #include "DDSconstants.h" // some macros defining math and DDS constants
 #include "conversions.h"  // some utility functions
 #include "ad9852data.h"   // definitions of the AD9852-related classes
-#include "pulse.h"        // definitions of pulse classes
+#include "pulse.h"
+#include "block.h"        // fixed-lead blocks (2026-12): types 2, 3, 9, 12, 18, 19        // definitions of pulse classes
 #include "NI-PCIe-6536.h" // IO functions for PCIe-6536 card
 #include "getpulse.h"     // Read pulse data from a file
 #define DATAFILE "DATA.TXT" //human readable file
@@ -56,7 +57,7 @@ static const char * BadPulseRow(const int type, const double length, const doubl
 	{
     case -1: case 1: case 2: case 22: case 3: case 33: case 66: case 661:
     case 4: case 5: case 6: case 7: case 8: case 9: case 10: case 11:
-    case 12: case 13: case 14: case 15: case 16: case 17:
+    case 12: case 13: case 14: case 15: case 16: case 17: case 18: case 19:
 	break;
     default:
 	return "unknown pulse type";
@@ -84,6 +85,22 @@ static const char * BadPulseRow(const int type, const double length, const doubl
     case 2: case 17: // PBlackman: 1+Time2Tics(4*length) tics, no envelope below 2 us
 	if (Time2Tics(4.0 * length) < 1)
 	    return "length is below 1 us: the Blackman would have no envelope samples";
+	break;
+    case 3: // a fixed-lead square block: the two words that stop it need 2 us (2026-12)
+	if (BlockSteps(length * 1e6, 1.0) < 2)
+	    return "length is below 1.5 us: a square plays at least 2 us";
+	break;
+    case 9: // a fixed-lead CW block (2026-12)
+	if (BlockSteps(length * 1e6, 1.0) < 1)
+	    return "length is below 0.5 us: it would round to zero 1 us steps";
+	break;
+    case 18: case 19: // flat top, edges in us in the HSR column (main passes HSR * 0.001 as wait)
+	if (!(wait >= 0.0))
+	    return "edge (HSR column, us) is negative";
+	if (BlockSteps(length * 1e6, 1.0) < 2)
+	    return "length is below 1.5 us: a flat top plays at least 2 us";
+	if (2 * 2 * BlockSteps(wait * 1000.0, 2.0) > BlockSteps(length * 1e6, 1.0))
+	    return "the two edges (HSR column, us, on the 2 us grid) do not fit in the length";
 	break;
     case 6: case 7: case 8: // the HSR column is a wait (ms) for these
 	if (!(wait >= 0.0))
@@ -278,9 +295,9 @@ int main(int argc, char* argv[])
 		    {
 		    cout << "WARNING: Power exceeds maximum" << endl;
 		    }
-		PBlackman testB(duration, f0, HSR, maxpow); // HSR = phase in units of pi
+		// 2026-12: a fixed-lead block (block.h), 2 us steps of the window's average, L on the 2 us grid
+		PBlock testB(BlockWords(ENV_BLACKMAN, 2 * BlockSteps(duration * 1e6, 2.0), 0, f0, HSR, maxpow, false)); // HSR = phase in units of pi
 		pulse.Append(testB);
-		pulse.Append(pendC); //phase coherent
 		}
 		break;
 
@@ -317,9 +334,9 @@ int main(int argc, char* argv[])
 		    {
 		    cout << "WARNING: Power exceeds maximum" << endl;
 		    }
-		PConstant testC(duration, f0, HSR, maxpow); // HSR = phase in units of pi
+		// 2026-12: a fixed-lead block (block.h); the RF lasts the typed length (the GUI used to write it 2 us short)
+		PBlock testC(BlockWords(ENV_SQUARE, BlockSteps(duration * 1e6, 1.0), 0, f0, HSR, maxpow, false)); // HSR = phase in units of pi
 		pulse.Append(testC);
-		pulse.Append(pendC);   //2013/9/2, testing uwave coherence, coherence square pulse
  		//pulse = (pulse + testC) ;
 		}
 		break;
@@ -446,7 +463,8 @@ int main(int argc, char* argv[])
 		    {
 		    cout << "WARNING: Power exceeds maximum" << endl;
 		    }
-		PConstant testI(duration, f0, HSR, maxpow); // HSR = phase in units of pi
+		// 2026-12: a fixed-lead block (block.h) with no end: LEAD + L words, the RF runs on into the next row
+		PBlock testI(BlockWords(ENV_SQUARE, BlockSteps(duration * 1e6, 1.0), 0, f0, HSR, maxpow, true)); // HSR = phase in units of pi
 		//pulse = (pulse + testC) + pend;
  		pulse.Append(testI);
 		}
@@ -497,9 +515,25 @@ int main(int argc, char* argv[])
 		    {
 		    cout << "WARNING: Power exceeds maximum" << endl;
 		    }
-		PFlatBlackman testL(duration, f0, HSR, maxpow); // HSR = phase in units of pi
+		// 2026-12: a fixed-lead block (block.h); L on the 2 us grid, Blackman edges of L/4 each on the 2 us grid
+		{
+		unsigned long L = 2 * BlockSteps(duration * 1e6, 2.0);
+		PBlock testL(BlockWords(ENV_FLAT_BLACKMAN, L, 2 * BlockSteps(L / 4.0, 2.0), f0, HSR, maxpow, false)); // HSR = phase in units of pi
 		pulse.Append(testL);
-		pulse.Append(pendC); //phase coherent
+		}
+		}
+		break;
+
+	    case 18: // flat top with Blackman edges (2026-12): HSR column = the edge length in us
+	    case 19: // flat top with Hann (sin^2) edges (2026-12): HSR column = the edge length in us
+		{
+		unsigned long L = BlockSteps(duration * 1e6, 1.0);
+		unsigned long E = 2 * BlockSteps((double) HSR, 2.0);
+		cout << (int(parameters[num][4]) == 18 ? "Flat top, Blackman edges" : "Flat top, Hann edges")
+		     << ", f0 = " << f0 << "Hz, t = " << L << " us, edges = " << E << " us, Pmax = " << maxpow << "W" << endl;
+		PBlock testR(BlockWords(int(parameters[num][4]) == 18 ? ENV_FLAT_BLACKMAN : ENV_FLAT_HANN, L, E, f0, 0.0,
+			maxpow, false));
+		pulse.Append(testR);
 		}
 		break;
 

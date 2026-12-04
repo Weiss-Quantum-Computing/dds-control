@@ -30,8 +30,8 @@ NIDAQmx.h: the compiler never touches the card) and checks:
      frequency, control and phase registers at the RF start; a row of an older type before or after is unchanged.
 
 From version 20261205 types 2, 3, 9 and 12 are fixed-lead blocks: check 1 counts their steps in the new layout, and
-checks 4-6 (the GUI's models, which describe the older layout of these types) run on the other types only until the
-GUI's model follows (check 7 covers these four).
+checks 4-6 run on every type with a Freq-Scan-GUI whose model has the blocks (ddstiming.BLOCK_VERSION, 5285607 on), and on
+the other types only with an older GUI (check 7 covers the blocks either way).
 
 Flat Blackman (12) and chirped flat Blackman (14) play their typed length since version 20261204 (half and twice it
 before): check 1 tests their refusal edges for that compiler, and check 3 finds lab files with these types compiled
@@ -220,11 +220,16 @@ def main():
     if args.gui:
         sys.path.insert(0, args.gui)
         from ddsgui import ampword as aw
+        from ddsgui import ddstiming as dt
+        # a GUI whose model knows the fixed-lead blocks (Freq-Scan-GUI 5285607 on) is checked on every type; an older
+        # one only on the types whose layout it describes
+        gui_blocks = hasattr(dt, 'BLOCK_VERSION')
+        skip_moved = new and not gui_blocks
         random.seed(11)
         rows = []
         for i in range(400):
             # the GUI's ampword.py describes the older layout of Blackman and square: the AFP only, until it follows
-            code = random.choice((1,) if new else (1, 2, 2, 3))
+            code = random.choice((1,) if skip_moved else (1, 2, 2, 3))
             L = {1: random.choice((3.0, 1.0, 0.504, 0.2)), 2: random.choice((0.12, 0.36, 0.96, 0.05, 0.034)), 3: random.choice((0.004, 0.05, 0.007))}[code]
             P = random.choice((random.uniform(0.0, 5.188), 10**random.uniform(-5, -1.3), random.uniform(0.01, 0.5)))
             rows.append([56.6e6, 0.0, L, P, code, 'p%d' % i])
@@ -237,28 +242,27 @@ def main():
                 expected += bursts(w[:1] if r[4] == 3 else w)
             assert bursts(amplitude_writes(raw)) == expected
         print('4. Freq-Scan-GUI ddsgui/ampword.py: 400 random pulses%s, the compiler\'s amplitude words with the built-in conversion and with the table file'
-              % (' (AFP only: Blackman and square are fixed-lead blocks, see 7)' if new else ''))
+              % (' (AFP only: this GUI does not model the fixed-lead blocks, see 7)' if skip_moved else ''))
         # 5. lengths off the grid: the GUI's played length (ddsgui/pulse.py, what it shows, writes into duration scans
         # and records) is the length the compiler plays, step for step. A square is written 2 us shorter than typed
         # (ddstiming.file_length_ms): its steps plus the end marker's 2 us are the length typed.
         from ddsgui import pulse as gp
-        from ddsgui import ddstiming as dt
         grid_us = {1: 8.0, 2: 2.0, 3: 1.0}
         lengths = []
-        for code in ((1,) if new else (1, 2, 3)):
+        for code in ((1,) if skip_moved else (1, 2, 3)):
             g = grid_us[code]
             lengths += [(code, (k + f) * g) for k in (1, 3, 15, 88) for f in (0.0, 0.25, 0.4999, 0.5, 0.5001, 0.75)]
             lengths += [(code, random.uniform(0.6 * g, 400 * g)) for _ in range(25)]
-        lengths += [(1, 710.0), (1, 700.0)] + ([] if new else [(2, 47.0), (2, 101.0)])
+        lengths += [(1, 710.0), (1, 700.0)] + ([] if skip_moved else [(2, 47.0), (2, 101.0)])
         bad = []
         for code, us in lengths:
             if code == 3 and us < 2.5:     # typed below the shortest square (the end marker alone): refused by the GUI
                 continue
-            file_ms = dt.file_length_ms(code, us / 1000.0)
+            file_ms = dt.file_length_ms(code, us / 1000.0, version) if gui_blocks else dt.file_length_ms(code, us / 1000.0)
             rc, out, raw = run([[56.6e6, 0.0, file_ms, 0.4, code, 'x']])
             got = steps_of(code, raw)
             want = aw.steps(code, file_ms)
-            rf_steps = got + dt.SQUARE_END_US if (code == 3 and got is not None) else got
+            rf_steps = got + dt.SQUARE_END_US if (code == 3 and got is not None and not new) else got
             shown = gp.played_length_ms(code, us / 1000.0)
             if got != want or rf_steps is None or abs(shown - rf_steps * grid_us[code] / 1000.0) > 1e-12:
                 bad.append((code, us, got, want, shown))
@@ -299,15 +303,20 @@ def main():
 
         random.seed(13)
         bad, n = [], 0
-        moved = (2, 3, 9, 12) if new else ()     # fixed-lead blocks: check 7, until ddstiming.py follows
+        moved = (2, 3, 9, 12) if skip_moved else ()     # an older GUI model: these types are check 7's only
         types = [code for code in dt.MODELLED if code not in moved]
         for code in types:
             hsr = {1: 5e4, 13: 1e4, 14: 1e4}.get(code, 0.25)   # a chirp rate where one is used
+            if code in (18, 19):
+                hsr = float(random.choice((0, 2, 4, 10)))      # the flat tops' edge (us)
             lengths = [1, 1.5, 2, 2.5, 3, 4, 6, 7, 8, 10, 12, 16, 19.9, 20, 24, 32, 40, 48, 64, 80, 120, 700, 3000]
             lengths += [round(random.uniform(1, 1500), 3) for _ in range(25)]
             for us in lengths:
                 P = round(random.uniform(0.02, 1.3 if code == 22 else 5.0), 4)   # a composite pi plays 3.88 x P
-                m = dt.play(code, us / 1000.0, version)
+                try:
+                    m = dt.play(code, us / 1000.0, version, edge_us=hsr) if gui_blocks else dt.play(code, us / 1000.0, version)
+                except ValueError:
+                    continue   # a flat top whose edges do not fit: refused by the GUI and the compiler
                 rc, out, raw = run([[56.6e6, hsr, m['file_ms'], P, code, 'x']])
                 if raw is None:
                     continue   # rounds to zero steps: refused (check 1)
@@ -317,7 +326,7 @@ def main():
                     bad.append((code, us, P, words, m['words'], changes[:4], modelled(m, P)[:4]))
         assert not bad, bad[:5]
         print('6. Freq-Scan-GUI ddsgui/ddstiming.py (compiler version %d): %d rows of %d types%s, every amplitude change and block length as the compiler plays it'
-              % (version, n, len(types), ' (not 2, 3, 9, 12: fixed-lead blocks, see 7)' if new else ''))
+              % (version, n, len(types), ' (not 2, 3, 9, 12: this GUI does not model the fixed-lead blocks, see 7)' if skip_moved else ''))
     # 7. the fixed-lead blocks (block.h), word for word against this model of it
     if new:
         LEAD = 24

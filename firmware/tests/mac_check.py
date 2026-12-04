@@ -6,7 +6,9 @@
 Builds firmware/NewDDS2-Cooling2.0-Cal-V2 for x86_64 in a temporary folder (stubs/ stands in for windows.h and
 NIDAQmx.h: the compiler never touches the card) and checks:
 
-  1. every length on a pulse type's own grid plays as many steps as typed (Time2Tics);
+  1. every length on a pulse type's own grid plays as many steps as typed, a length between grid points plays as the
+     NEAREST grid length, half-way goes up, and a length that rounds to zero steps is refused (Time2Tics rounds, since
+     2026-12; it floored before);
   2. the amplitude table file (the second argument): the compiler's words equal the same arithmetic done here, a file
      that is not a table and a power above the file's top are refused with exit 2 and no RAW file, and without the
      argument the built-in conversion is used;
@@ -14,6 +16,9 @@ NIDAQmx.h: the compiler never touches the card) and checks:
      from the manifest's rows and compared with the -final.txt the lab's compiler wrote that day: byte for byte;
   4. --gui: Freq-Scan-GUI's model (ddsgui/ampword.py) gives the compiler's amplitude words for 400 random pulses, with
      the built-in conversion and with the table file.
+
+On Windows (no clang++): set CXX to a MinGW g++ (e.g. E:\Qt\Tools\mingw730_32\bin\g++.exe, 32-bit like the lab's
+build) and run with python; the script then builds with that instead.
 
 x86_64, not arm64: the compiler computes tic counts and frequency words in long double, which is 80 bits on x86 (as in
 the lab's MinGW build) and 64 on Apple silicon; an arm64 build differs from the lab's output in hundreds of words.
@@ -59,7 +64,12 @@ def main():
     work = tempfile.mkdtemp()
     exe = os.path.join(work, 'calv2')
     sources = sorted(glob.glob(os.path.join(SRC, '*.cpp')))
-    subprocess.check_call(['clang++', '-arch', 'x86_64', '-I', os.path.join(HERE, 'stubs'), '-I', SRC, '-O2', '-w', '-o', exe] + sources)
+    cxx = os.environ.get('CXX')
+    if cxx:
+        exe += '.exe'
+        subprocess.check_call([cxx, '-I', os.path.join(HERE, 'stubs'), '-I', SRC, '-O2', '-w', '-o', exe] + sources)
+    else:
+        subprocess.check_call(['clang++', '-arch', 'x86_64', '-I', os.path.join(HERE, 'stubs'), '-I', SRC, '-O2', '-w', '-o', exe] + sources)
 
     def run(rows, extra=()):
         with open(os.path.join(work, 'pt'), 'w', newline='') as f:
@@ -79,7 +89,24 @@ def main():
             if got != k:
                 bad.append((code, k, got))
     assert not bad, bad[:10]
-    print('1. lengths on the grid: 1205 compiled, all play as typed')
+    # between grid points: the nearest step, half-way up (tenths of a step, in us; step = grid us)
+    bad = []
+    for code, grid, ks in ((3, 1, (1, 2, 7, 50, 710)), (2, 2, (1, 2, 5, 60)), (1, 8, (1, 2, 5, 63))):
+        for k in ks:
+            for frac, extra in ((0.1, 0), (0.25, 0), (0.4, 0), (0.5, 1), (0.6, 1), (0.9, 1)):
+                us = (k + frac) * grid
+                rc, out, raw = run([[56.6e6, 0.0, us / 1000.0, 0.4, code, 'x']])
+                got = None if raw is None else (len(raw) - 18 if code == 3 else len(amplitude_writes(raw)) - (2 if code == 2 else 0))
+                if got != k + extra:
+                    bad.append((code, us, got, k + extra))
+    assert not bad, bad[:10]
+    # too short: refused only when it rounds to zero steps (4 us AFP, 2 us flat Blackman, 1 us Blackman; 8, 4, 2 us lower edge exclusive)
+    for code, ok_us, no_us in ((1, 4.0, 3.9), (12, 2.0, 1.9), (2, 1.0, 0.9), (17, 1.0, 0.9), (13, 4.0, 3.9), (14, 2.0, 1.9), (16, 4.0, 3.9)):
+        rc, out, raw = run([[56.6e6, 0.0, ok_us / 1000.0, 0.4, code, 'x']])
+        assert rc == 0 and raw is not None, (code, ok_us, rc, out[-200:])
+        rc, out, raw = run([[56.6e6, 0.0, no_us / 1000.0, 0.4, code, 'x']])
+        assert rc != 0 and raw is None and 'length is below' in out, (code, no_us, rc, out[-200:])
+    print('1. lengths: 1205 on the grid play as typed; between grid points the nearest, half-way up; below the half-step refused')
 
     # 2. the table file
     pts = []

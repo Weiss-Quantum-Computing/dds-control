@@ -87,6 +87,13 @@ README's "The amplitude table". What to know before touching it:
   and frequency-word arithmetic is in long double, 80 bits on x86 as under MinGW and 64 bits on
   Apple silicon, where the output differs in hundreds of words. With the `RR2Word` margin the
   x86_64 build equals the lab's compiled output byte for byte (71 point files of 2026-11-17).
+- 2026-12: `Time2Tics` now ROUNDS to the nearest tic, halves up (`floor(x + 0.5 + 1e-6)`), so a typed
+  length plays as the nearest grid length. PStar's allocation became `1+4*Time2Tics(4*length)` so
+  its four parts of `ticsPart` cannot overrun the array (with rounding 4*round(y) can exceed
+  round(4y)); the row checks in `BadPulseRow` refuse only lengths that round to zero steps.
+  `RR2Word` (ramp clock register) stays floored with its margin: it is a register count, not a length.
+  Anything that allocates `Time2Tics(k*length)` and indexes with a separately computed count must
+  use the same expression for both.
 - Floors of computed values are fragile here: `floor(tic * INTCLOCK - 1)` gave 298 or 299
   depending on the compiler, and `floor(seconds * FIFOCLOCK / 8)` lost a tic for a third of the
   lengths typed on the grid. Add a margin before a floor of something that should be whole.

@@ -171,7 +171,11 @@ doubles at 66 mW) and the word is rounded down.
 
 Two rounding margins went in with it (`conversions.cpp`): `Time2Tics` played one step less
 than typed for about one in three lengths on a pulse type's own grid (6 us for a typed 7 us
-square pulse, 62 AFP tics for 0.504 ms); it now plays what is typed. None of the lengths in
+square pulse, 62 AFP tics for 0.504 ms); it now plays what is typed. Since 2026-12 it also rounds
+to the NEAREST grid length (halves up) instead of flooring: 0.71 ms for an AFP (8 us grid) plays
+712 us, not 704 us. Grids: 8 us AFP / chirped square / square-with-freq-change, 4 us flat
+Blackman, 2 us Blackman, 1 us square; Ramsey / echo / star pulses and waits 8 us. A length that
+rounds to zero steps (below 4 us AFP, 2 us flat Blackman, 1 us Blackman) is still refused. None of the lengths in
 the lab's current sequences was affected. `RR2Word` gets the same margin so that every build
 writes the ramp-clock byte the lab's exe always has.
 

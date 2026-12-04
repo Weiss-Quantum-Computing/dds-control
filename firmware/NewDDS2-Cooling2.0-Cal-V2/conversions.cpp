@@ -490,12 +490,11 @@ unsigned int Pow2AmpWord(double pow) //convert power in watts to 12-bit Amplitud
 
 unsigned long Time2Tics(double seconds)
     {
-    // 2026-11: + 1e-6 tic before the floor. A length typed on the pulse's own grid (7 us for a square pulse,
-    // 0.504 ms for an AFP) reaches here as a double a hair BELOW the whole number of tics about one time in
-    // three, and the bare floor then played one step less than typed: 6 us for 7, 62 AFP tics for 63, and a
-    // 2 us Blackman was refused as 'below 2 us'. The lengths the lab's sequences use (0.12, 0.2, 0.36, 0.68,
-    // 0.71, 0.96, 2.88, 3, 10 ms) were not among them. A length between grid points is floored as before.
-    return ((unsigned long) floor(seconds * FIFOCLOCK / 8.0 + 1e-6)); //8 is the maximum number of registers need to be changed
+    // 2026-12: round to the NEAREST whole number of tics, halves up (the 1e-6 tic keeps an exact half from
+    // landing below it). A length typed on the pulse's own grid reaches here as a double a hair above or below
+    // the whole number, and a bare floor played one step less than typed about one time in three (6 us for 7,
+    // 62 AFP tics for 63). A length between grid points plays as the nearest grid length, not the one below.
+    return ((unsigned long) floor(seconds * FIFOCLOCK / 8.0 + 0.5 + 1e-6)); //8 is the maximum number of registers need to be changed
     }
 
 double Tics2Time(unsigned long tics)

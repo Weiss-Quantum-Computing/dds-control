@@ -2215,7 +2215,7 @@ class PStar: public Pulse // composite pi pulse, defined 2013-8-27, length and p
 public:
     PStar(double length, double freq, double phase, double powmax) :  //"phase" is not used,
     //Pulse(1+4*4*Time2Tics(length))
-    Pulse(1+Time2Tics(4*4*length))   //2014-5-7
+    Pulse(1+4*Time2Tics(4*length))   // 4 parts of ticsPart, so rounding cannot overrun the array (was Time2Tics(16*length))
 	{
     //unsigned long ticsPart=4*Time2Tics(length);
     unsigned long ticsPart=Time2Tics(4*length); //2014-5-7

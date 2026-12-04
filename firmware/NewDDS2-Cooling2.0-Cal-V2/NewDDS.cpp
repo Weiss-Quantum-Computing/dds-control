@@ -74,15 +74,15 @@ static const char * BadPulseRow(const int type, const double length, const doubl
 	{
     case 1: case 13: case 16: // PAdiabatic / PChirpedSquare / PSquareFreqChange: Time2Tics(length) tics
 	if (Time2Tics(length) < 1)
-	    return "length is below 8 us: the pulse would have zero tics";
+	    return "length is below 4 us: it would round to zero 8 us steps";
 	break;
     case 12: case 14: // PFlatBlackman / PChirpedFlatBlackman: Time2Tics(2*length) tics
 	if (Time2Tics(2.0 * length) < 1)
-	    return "length is below 4 us: the pulse would have zero tics";
+	    return "length is below 2 us: it would round to zero 4 us steps";
 	break;
     case 2: case 17: // PBlackman: 1+Time2Tics(4*length) tics, no envelope below 2 us
 	if (Time2Tics(4.0 * length) < 1)
-	    return "length is below 2 us: the Blackman would have no envelope samples";
+	    return "length is below 1 us: the Blackman would have no envelope samples";
 	break;
     case 6: case 7: case 8: // the HSR column is a wait (ms) for these
 	if (!(wait >= 0.0))

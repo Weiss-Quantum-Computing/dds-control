@@ -12,7 +12,8 @@
 #include <string>
 using namespace std;
 
-const string		VERSION		= "20170803"; // version
+const string		VERSION		= "20261204"; // version. 20261204: flat Blackman (12) and chirped flat Blackman (14)
+					   // play their typed length; Freq-Scan-GUI reads this line
 // Clocks
 const long double	FIFOCLOCK	= 1000000.0 ;// (1 MHz) Frequency of data update clock
 const long double	EXTCLOCK	= 10000000;//20000000.0 ;// (10 MHz) Frequency of external clock in Hzconst int		REFMULT 	= 30;//15; // (30) Multiplier between external clock and DDS clockconst long double	INTCLOCK	= EXTCLOCK*REFMULT; // (300 MHz) Internal clock frequency

@@ -2381,7 +2381,10 @@ public:
     PFlatBlackman(double length, double freq, double phase, double powmax) :
         // phase is in units of pi (e.g. phase = 1 -> pi phase shift)
 	//Pulse(1+4*Time2Tics(length))
-	Pulse(Time2Tics(2*length))  //2014-5-7
+	// 2026-12: Time2Tics(4*length) tics of 2 words (2 us) each, as PBlackman, so the
+	// envelope lasts the typed length. Time2Tics(2*length) (2014-5-7) gave one tic per
+	// 4 us of length at 2 us each: the pulse played half its typed length.
+	Pulse(Time2Tics(4*length))
 	    {
 	AD9852Reg registers;
 	// Set control register values (only those that vary from default values)
@@ -2613,7 +2616,10 @@ class PChirpedFlatBlackman: public Pulse // linear sweeping of frequency, consta
     {
 public:
     PChirpedFlatBlackman (double length, double freq, double HSR, double powmax) : //HSR Half frequency Sweeping Range
-	Pulse(Time2Tics(2*length))
+	// 2026-12: Time2Tics(length) tics of 8 words (8 us) each, as PChirpedSquare, so the
+	// pulse lasts the typed length and the chirp rate below (length / (tics-1) per tic)
+	// matches the 8 us a tic plays. Time2Tics(2*length) played twice the typed length.
+	Pulse(Time2Tics(length))
 	{
 	AD9852Reg registers;
 	// Set control register values (only those that vary from default values)

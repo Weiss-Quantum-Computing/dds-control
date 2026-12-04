@@ -17,7 +17,15 @@ NIDAQmx.h: the compiler never touches the card) and checks:
   4. --gui: Freq-Scan-GUI's model (ddsgui/ampword.py) gives the compiler's amplitude words for 400 random pulses, with
      the built-in conversion and with the table file;
   5. --gui: the GUI's played length (ddsgui/pulse.py played_length_ms) is the number of steps the compiler plays, for
-     lengths on, between and exactly half-way between grid points.
+     lengths on, between and exactly half-way between grid points (a square: the RF of the row the GUI writes, which
+     is 2 us shorter than typed, see 6);
+  6. --gui: Freq-Scan-GUI's timing model (ddsgui/ddstiming.py) gives, for every type it models (AFP, Blackman, square,
+     CW, flat Blackman, chirped square, chirped flat Blackman, composite pi), the compiler's amplitude words at the
+     microsecond they take effect and the block's length in words (the self-timing), lengths 1 us to 3 ms.
+
+Flat Blackman (12) and chirped flat Blackman (14) play their typed length since version 20261204 (half and twice it
+before): check 1 tests their refusal edges for that compiler, and check 3 finds lab files with these types compiled
+by an older one different.
 
 On Windows (no clang++): set CXX to a MinGW g++ (e.g. E:\\Qt\\Tools\\mingw730_32\\bin\\g++.exe, 32-bit like the lab's
 build) and run with python; the script then builds with that instead.
@@ -25,7 +33,7 @@ build) and run with python; the script then builds with that instead.
 x86_64, not arm64: the compiler computes tic counts and frequency words in long double, which is 80 bits on x86 (as in
 the lab's MinGW build) and 64 on Apple silicon; an arm64 build differs from the lab's output in hundreds of words.
 """
-import argparse, csv, glob, json, math, os, random, shutil, subprocess, sys, tempfile
+import argparse, csv, glob, json, math, os, random, re, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(os.path.dirname(HERE), 'NewDDS2-Cooling2.0-Cal-V2')
@@ -102,8 +110,9 @@ def main():
                 if got != k + extra:
                     bad.append((code, us, got, k + extra))
     assert not bad, bad[:10]
-    # too short: refused only when it rounds to zero steps (4 us AFP, 2 us flat Blackman, 1 us Blackman; 8, 4, 2 us lower edge exclusive)
-    for code, ok_us, no_us in ((1, 4.0, 3.9), (12, 2.0, 1.9), (2, 1.0, 0.9), (17, 1.0, 0.9), (13, 4.0, 3.9), (14, 2.0, 1.9), (16, 4.0, 3.9)):
+    # too short: refused only when it rounds to zero steps (half a step: 4 us AFP, chirped square, chirped flat Blackman
+    # and frequency-change square, 1 us flat Blackman and Blackman)
+    for code, ok_us, no_us in ((1, 4.0, 3.9), (12, 1.0, 0.9), (2, 1.0, 0.9), (17, 1.0, 0.9), (13, 4.0, 3.9), (14, 4.0, 3.9), (16, 4.0, 3.9)):
         rc, out, raw = run([[56.6e6, 0.0, ok_us / 1000.0, 0.4, code, 'x']])
         assert rc == 0 and raw is not None, (code, ok_us, rc, out[-200:])
         rc, out, raw = run([[56.6e6, 0.0, no_us / 1000.0, 0.4, code, 'x']])
@@ -201,8 +210,10 @@ def main():
             assert bursts(amplitude_writes(raw)) == expected
         print('4. Freq-Scan-GUI ddsgui/ampword.py: 400 random pulses, the compiler\'s amplitude words with the built-in conversion and with the table file')
         # 5. lengths off the grid: the GUI's played length (ddsgui/pulse.py, what it shows, writes into duration scans
-        # and records) is the length the compiler plays, step for step
+        # and records) is the length the compiler plays, step for step. A square is written 2 us shorter than typed
+        # (ddstiming.file_length_ms): its steps plus the end marker's 2 us are the length typed.
         from ddsgui import pulse as gp
+        from ddsgui import ddstiming as dt
         grid_us = {1: 8.0, 2: 2.0, 3: 1.0}
         lengths = []
         for code in (1, 2, 3):
@@ -212,14 +223,72 @@ def main():
         lengths += [(1, 710.0), (1, 700.0), (2, 47.0), (2, 101.0)]
         bad = []
         for code, us in lengths:
-            rc, out, raw = run([[56.6e6, 0.0, us / 1000.0, 0.4, code, 'x']])
+            if code == 3 and us < 2.5:     # typed below the shortest square (the end marker alone): refused by the GUI
+                continue
+            file_ms = dt.file_length_ms(code, us / 1000.0)
+            rc, out, raw = run([[56.6e6, 0.0, file_ms, 0.4, code, 'x']])
             got = None if raw is None else (len(raw) - 18 if code == 3 else len(amplitude_writes(raw)) - (2 if code == 2 else 0))
-            want = aw.steps(code, us / 1000.0)
+            want = aw.steps(code, file_ms)
+            rf_steps = got + dt.SQUARE_END_US if (code == 3 and got is not None) else got
             shown = gp.played_length_ms(code, us / 1000.0)
-            if got != want or abs(shown - want * grid_us[code] / 1000.0) > 1e-12:
+            if got != want or rf_steps is None or abs(shown - rf_steps * grid_us[code] / 1000.0) > 1e-12:
                 bad.append((code, us, got, want, shown))
         assert not bad, bad[:10]
         print('5. Freq-Scan-GUI played lengths: %d lengths on and off the grid play the steps the GUI shows' % len(lengths))
+
+        # 6. the GUI's timing model, word for word: every amplitude change (the microsecond after the trigger it takes
+        # effect, the word) and the block's length, for every type it models; the compiler's version line says which
+        # flat Blackman it has
+        version = int(re.search(r'version (\d{8})', run([[56.6e6, 0.0, 0.1, 0.4, 2, 'x']])[1]).group(1))
+
+        def decoded(lines):
+            # (amplitude changes [(us, word)], words) of the first block; a register load takes effect on the next
+            # IOUPDATE word, bit 26 (the self-timing mask) is low on the block's last word
+            regs, pending, out, amp = {}, {}, [], 0
+            for t, line in enumerate(l for l in lines if l.strip().strip('\x1a')):
+                w = int(line.strip().strip('\x1a'), 16)
+                addr, data, io = w & 0x3F, (w >> 8) & 0xFF, (w >> 16) & 3
+                if io in (1, 2):
+                    pending[addr] = data
+                if io == 2:
+                    regs.update(pending)
+                    pending = {}
+                now = ((regs.get(0x21, 0) & 0x0F) << 8) | regs.get(0x22, 0)
+                if now != amp:
+                    out.append((t, now))
+                    amp = now
+                if not (w >> 26) & 1:
+                    return out, t + 1
+            return out, None
+
+        def modelled(m, P):
+            out, amp = [], 0
+            for t, weight in m['updates']:
+                now = aw.BUILTIN.word(P * weight * weight) if weight > 1e-9 else 0
+                if now != amp:
+                    out.append((t, now))
+                    amp = now
+            return out
+
+        random.seed(13)
+        bad, n = [], 0
+        for code in dt.MODELLED:
+            hsr = {1: 5e4, 13: 1e4, 14: 1e4}.get(code, 0.25)   # a chirp rate where one is used
+            lengths = [1, 1.5, 2, 2.5, 3, 4, 6, 7, 8, 10, 12, 16, 19.9, 20, 24, 32, 40, 48, 64, 80, 120, 700, 3000]
+            lengths += [round(random.uniform(1, 1500), 3) for _ in range(25)]
+            for us in lengths:
+                P = round(random.uniform(0.02, 1.3 if code == 22 else 5.0), 4)   # a composite pi plays 3.88 x P
+                m = dt.play(code, us / 1000.0, version)
+                rc, out, raw = run([[56.6e6, hsr, m['file_ms'], P, code, 'x']])
+                if raw is None:
+                    continue   # rounds to zero steps: refused (check 1)
+                changes, words = decoded(raw)
+                n += 1
+                if changes != modelled(m, P) or words != m['words']:
+                    bad.append((code, us, P, words, m['words'], changes[:4], modelled(m, P)[:4]))
+        assert not bad, bad[:5]
+        print('6. Freq-Scan-GUI ddsgui/ddstiming.py (compiler version %d): %d rows of %d types, every amplitude change and block length as the compiler plays it'
+              % (version, n, len(dt.MODELLED)))
     shutil.rmtree(work, ignore_errors=True)
     print('MAC CHECK OK')
 

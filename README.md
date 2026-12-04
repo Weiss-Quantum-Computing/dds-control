@@ -173,11 +173,19 @@ Two rounding margins went in with it (`conversions.cpp`): `Time2Tics` played one
 than typed for about one in three lengths on a pulse type's own grid (6 us for a typed 7 us
 square pulse, 62 AFP tics for 0.504 ms); it now plays what is typed. Since 2026-12 it also rounds
 to the NEAREST grid length (halves up) instead of flooring: 0.71 ms for an AFP (8 us grid) plays
-712 us, not 704 us. Grids: 8 us AFP / chirped square / square-with-freq-change, 4 us flat
-Blackman, 2 us Blackman, 1 us square; Ramsey / echo / star pulses and waits 8 us. A length that
-rounds to zero steps (below 4 us AFP, 2 us flat Blackman, 1 us Blackman) is still refused. None of the lengths in
+712 us, not 704 us. Grids: 8 us AFP / chirped square / chirped flat Blackman / square-with-freq-change,
+2 us flat Blackman and Blackman, 1 us square; Ramsey / echo / star pulses and waits 8 us. A length that
+rounds to zero steps (below 4 us AFP or chirped flat Blackman, 1 us flat Blackman or Blackman) is still refused. None of the lengths in
 the lab's current sequences was affected. `RR2Word` gets the same margin so that every build
 writes the ramp-clock byte the lab's exe always has.
+
+**Flat Blackman lengths (2026-12, version 20261204).** Before this version the flat Blackman (type 12)
+played half its typed length (`Time2Tics(2*length)` tics of 2 us) and the chirped flat Blackman (type 14)
+twice it (`Time2Tics(2*length)` tics of 8 us). Both now play the length typed: `Time2Tics(4*length)`
+tics of 2 us and `Time2Tics(length)` tics of 8 us (`pulse.h`). No other type changed: the RAW output of
+every other type is identical. The compiler prints its version first; Freq-Scan-GUI reads it and refuses
+types 12 and 14 with an older exe. A lab file with type 12 or 14 compiled before the change differs from
+what this source compiles (`mac_check.py --lab`, check 3).
 
 `firmware/tests/mac_check.py` builds the compiler on a Mac (x86_64 through Rosetta, with
 stand-ins for `windows.h` and `NIDAQmx.h`) and runs these checks; see its docstring. It is a

@@ -94,6 +94,13 @@ README's "The amplitude table". What to know before touching it:
   `RR2Word` (ramp clock register) stays floored with its margin: it is a register count, not a length.
   Anything that allocates `Time2Tics(k*length)` and indexes with a separately computed count must
   use the same expression for both.
+- 2026-12 (VERSION 20261204): `PFlatBlackman` allocates `Time2Tics(4*length)` tics (was 2*length: it
+  played half the typed length) and `PChirpedFlatBlackman` `Time2Tics(length)` (was 2*length: twice it);
+  `BadPulseRow`'s zero-step refusals follow (1 us and 4 us). Freq-Scan-GUI parses the version line the
+  compiler prints first (`ddsgui/output.py compiler_version`) and refuses types 12 / 14 below 20261204,
+  so bump `VERSION` with any change to what a type plays, and keep `ddsgui/ddstiming.py` (the GUI's
+  word-for-word model of every block's amplitude changes and length) in step: mac_check check 6
+  compares the two.
 - Floors of computed values are fragile here: `floor(tic * INTCLOCK - 1)` gave 298 or 299
   depending on the compiler, and `floor(seconds * FIFOCLOCK / 8)` lost a tic for a third of the
   lengths typed on the grid. Add a margin before a floor of something that should be whole.

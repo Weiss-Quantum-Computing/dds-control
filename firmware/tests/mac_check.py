@@ -15,9 +15,11 @@ NIDAQmx.h: the compiler never touches the card) and checks:
   3. --lab: every point of every <head>-manifest.json in a DDS day folder (e.g. Data/DDS Control/20261117) is compiled
      from the manifest's rows and compared with the -final.txt the lab's compiler wrote that day: byte for byte;
   4. --gui: Freq-Scan-GUI's model (ddsgui/ampword.py) gives the compiler's amplitude words for 400 random pulses, with
-     the built-in conversion and with the table file.
+     the built-in conversion and with the table file;
+  5. --gui: the GUI's played length (ddsgui/pulse.py played_length_ms) is the number of steps the compiler plays, for
+     lengths on, between and exactly half-way between grid points.
 
-On Windows (no clang++): set CXX to a MinGW g++ (e.g. E:\Qt\Tools\mingw730_32\bin\g++.exe, 32-bit like the lab's
+On Windows (no clang++): set CXX to a MinGW g++ (e.g. E:\\Qt\\Tools\\mingw730_32\\bin\\g++.exe, 32-bit like the lab's
 build) and run with python; the script then builds with that instead.
 
 x86_64, not arm64: the compiler computes tic counts and frequency words in long double, which is 80 bits on x86 (as in
@@ -186,6 +188,26 @@ def main():
                 expected += bursts(w[:1] if r[4] == 3 else w)
             assert bursts(amplitude_writes(raw)) == expected
         print('4. Freq-Scan-GUI ddsgui/ampword.py: 400 random pulses, the compiler\'s amplitude words with the built-in conversion and with the table file')
+        # 5. lengths off the grid: the GUI's played length (ddsgui/pulse.py, what it shows, writes into duration scans
+        # and records) is the length the compiler plays, step for step
+        from ddsgui import pulse as gp
+        grid_us = {1: 8.0, 2: 2.0, 3: 1.0}
+        lengths = []
+        for code in (1, 2, 3):
+            g = grid_us[code]
+            lengths += [(code, (k + f) * g) for k in (1, 3, 15, 88) for f in (0.0, 0.25, 0.4999, 0.5, 0.5001, 0.75)]
+            lengths += [(code, random.uniform(0.6 * g, 400 * g)) for _ in range(25)]
+        lengths += [(1, 710.0), (1, 700.0), (2, 47.0), (2, 101.0)]
+        bad = []
+        for code, us in lengths:
+            rc, out, raw = run([[56.6e6, 0.0, us / 1000.0, 0.4, code, 'x']])
+            got = None if raw is None else (len(raw) - 18 if code == 3 else len(amplitude_writes(raw)) - (2 if code == 2 else 0))
+            want = aw.steps(code, us / 1000.0)
+            shown = gp.played_length_ms(code, us / 1000.0)
+            if got != want or abs(shown - want * grid_us[code] / 1000.0) > 1e-12:
+                bad.append((code, us, got, want, shown))
+        assert not bad, bad[:10]
+        print('5. Freq-Scan-GUI played lengths: %d lengths on and off the grid play the steps the GUI shows' % len(lengths))
     shutil.rmtree(work, ignore_errors=True)
     print('MAC CHECK OK')
 

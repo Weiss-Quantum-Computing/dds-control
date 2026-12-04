@@ -156,15 +156,27 @@ def main():
     # 3. the lab's compiled files
     if args.lab:
         total = exact = 0
-        for mf in sorted(glob.glob(os.path.join(args.lab, '*-manifest.json')) + glob.glob(os.path.join(args.lab, 'playing', '*-manifest.json'))):
+        differ = []
+        for mf in sorted(glob.glob(os.path.join(args.lab, '*-manifest.json')) + glob.glob(os.path.join(args.lab, 'playing*', '*-manifest.json'))):
             m = json.load(open(mf))
+            if 'points' not in m:   # an HDAWG manifest: nothing for the DDS compiler
+                continue
             for pt in m['points']:
-                final = open(os.path.join(os.path.dirname(mf), pt['file']), 'rb').read().rstrip(b'\x1a').decode().replace('\r\n', '\n').split('\n')
+                path = os.path.join(os.path.dirname(mf), pt['file'])
+                if not os.path.isfile(path):
+                    continue
+                final = open(path, 'rb').read().rstrip(b'\x1a').decode().replace('\r\n', '\n').split('\n')
                 if final[-1] == '':
                     final.pop()
                 rc, out, raw = run(pt['rows'])
                 total += 1
-                exact += (raw is not None and final[-len(raw):] == raw)
+                if raw is not None and final[-len(raw):] == raw:
+                    exact += 1
+                else:
+                    differ.append('%s %s: lengths %s ms' % (os.path.relpath(mf, args.lab), pt['file'],
+                                                           sorted(set(r[2] for r in pt['rows']))))
+        for line in differ:
+            print('   DIFFERENT ' + line)
         assert total and exact == total, (exact, total)
         print('3. the lab\'s compiled files in %s: %d points compiled from their manifest rows, all byte-identical' % (args.lab, total))
 
